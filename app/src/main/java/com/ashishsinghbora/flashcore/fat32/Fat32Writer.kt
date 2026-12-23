@@ -2,6 +2,7 @@ package com.ashishsinghbora.flashcore.fat32
 
 import com.ashishsinghbora.flashcore.block.BlockDevice
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -42,32 +43,38 @@ class Fat32Writer private constructor(
     suspend fun formatVolume(volumeLabel: String = "BOOT_MEDIA"): Boolean {
         // 1. Write Volume Boot Record (Sector 0 and Backup Sector 6)
         val vbrBytes = bootSector.serialize()
-        device.write(0L, 1, vbrBytes)
-        device.write(bootSector.backupBootSector.toLong(), 1, vbrBytes)
+        if (!device.write(0L, 1, vbrBytes)) return false
+        if (!device.write(bootSector.backupBootSector.toLong(), 1, vbrBytes)) return false
 
         // 2. Initialize FSInfo (Free clusters = totalDataClusters - 1 for root cluster)
         fsInfo.freeClusters = (bootSector.totalDataClusters - 1L).coerceAtLeast(0L)
         fsInfo.nextFreeClusterHint = 3L
         val fsInfoBytes = fsInfo.serialize(bootSector.sectorSizeBytes)
-        device.write(bootSector.fsInfoSector.toLong(), 1, fsInfoBytes)
-        device.write((bootSector.fsInfoSector + bootSector.backupBootSector).toLong(), 1, fsInfoBytes)
+        if (!device.write(bootSector.fsInfoSector.toLong(), 1, fsInfoBytes)) return false
+        if (!device.write((bootSector.fsInfoSector + bootSector.backupBootSector).toLong(), 1, fsInfoBytes)) return false
 
         // 3. Initialize FAT1 & FAT2 tables
-        fatTable.initializeTable()
-
-        // 4. Initialize Root Directory (Cluster 2) with Volume Label
-        clusterAllocator.zeroCluster(bootSector.rootCluster)
+        try {
+            fatTable.initializeTable()
+            // 4. Initialize Root Directory (Cluster 2) with Volume Label
+            clusterAllocator.zeroCluster(bootSector.rootCluster)
+        } catch (_: IOException) {
+            return false
+        }
 
         val cleanLabel = volumeLabel.padEnd(11, ' ').take(11).uppercase()
         val rootDirLba = bootSector.clusterToLba(bootSector.rootCluster)
         val rootSector = ByteArray(bootSector.sectorSizeBytes)
         System.arraycopy(cleanLabel.toByteArray(Charsets.US_ASCII), 0, rootSector, 0, 11)
         rootSector[11] = Fat32DirectoryEntry.ATTR_VOLUME_ID.toByte()
-        device.write(rootDirLba, 1, rootSector)
+        if (!device.write(rootDirLba, 1, rootSector)) return false
 
         // 5. Commit state
-        flush()
-        return true
+        return try {
+            flush()
+        } catch (_: IOException) {
+            false
+        }
     }
 
     /**
@@ -204,15 +211,23 @@ class Fat32Writer private constructor(
     /**
      * Synchronizes cached FAT sectors, FSInfo state, and flushes the underlying [BlockDevice].
      */
-    suspend fun flush() {
+    suspend fun flush(): Boolean {
         fatTable.flush()
 
         // Update FSInfo sectors
         val fsInfoBytes = fsInfo.serialize(bootSector.sectorSizeBytes)
-        device.write(bootSector.fsInfoSector.toLong(), 1, fsInfoBytes)
-        device.write((bootSector.fsInfoSector + bootSector.backupBootSector).toLong(), 1, fsInfoBytes)
+        if (!device.write(bootSector.fsInfoSector.toLong(), 1, fsInfoBytes)) {
+            throw IOException("Failed to write primary FSInfo sector at LBA ${bootSector.fsInfoSector}")
+        }
+        val backupFsInfoLba = (bootSector.fsInfoSector + bootSector.backupBootSector).toLong()
+        if (!device.write(backupFsInfoLba, 1, fsInfoBytes)) {
+            throw IOException("Failed to write backup FSInfo sector at LBA $backupFsInfoLba")
+        }
 
-        device.flush()
+        if (!device.flush()) {
+            throw IOException("Failed to flush FAT32 volume metadata to device")
+        }
+        return true
     }
 
     private suspend fun resolveParentAndName(path: String, autoCreateDirs: Boolean): Pair<Long, String> {

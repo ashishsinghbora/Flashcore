@@ -3,6 +3,7 @@ package com.ashishsinghbora.flashcore.fat32
 import com.ashishsinghbora.flashcore.block.BlockDevice
 import java.io.ByteArrayInputStream
 import java.io.FileNotFoundException
+import java.io.IOException
 import java.io.InputStream
 
 /**
@@ -60,14 +61,18 @@ class Fat32FileWriter(
                     if (bytesWritten >= totalBytes) {
                         // Pad remainder of cluster with zeros
                         sectorBuffer.fill(0)
-                        device.write(startLba + sec, 1, sectorBuffer)
+                        if (!device.write(startLba + sec, 1, sectorBuffer)) {
+                            throw IOException("Failed to write padding sector for '$name' at LBA ${startLba + sec}")
+                        }
                     } else {
                         val toWrite = minOf(sectorSize.toLong(), totalBytes - bytesWritten).toInt()
                         System.arraycopy(data, bytesWritten.toInt(), sectorBuffer, 0, toWrite)
                         if (toWrite < sectorSize) {
                             sectorBuffer.fill(0, toWrite, sectorSize)
                         }
-                        device.write(startLba + sec, 1, sectorBuffer)
+                        if (!device.write(startLba + sec, 1, sectorBuffer)) {
+                            throw IOException("Failed to write data sector for '$name' at LBA ${startLba + sec}")
+                        }
                         bytesWritten += toWrite
                     }
                 }
@@ -99,7 +104,9 @@ class Fat32FileWriter(
         }
 
         fatTable.flush()
-        device.flush()
+        if (!device.flush()) {
+            throw IOException("Failed to flush device after updating file '$name'")
+        }
         return updatedEntry
     }
 
@@ -140,7 +147,9 @@ class Fat32FileWriter(
                 for (sec in 0 until sectorsPerCluster) {
                     if (totalWritten >= totalBytes) {
                         sectorBuffer.fill(0)
-                        device.write(startLba + sec, 1, sectorBuffer)
+                        if (!device.write(startLba + sec, 1, sectorBuffer)) {
+                            throw IOException("Failed to write padding sector for streamed '$name' at LBA ${startLba + sec}")
+                        }
                     } else {
                         val toRead = minOf(sectorSize.toLong(), totalBytes - totalWritten).toInt()
                         var bytesRead = 0
@@ -152,7 +161,9 @@ class Fat32FileWriter(
                         if (bytesRead < sectorSize) {
                             sectorBuffer.fill(0, bytesRead, sectorSize)
                         }
-                        device.write(startLba + sec, 1, sectorBuffer)
+                        if (!device.write(startLba + sec, 1, sectorBuffer)) {
+                            throw IOException("Failed to write streamed data sector for '$name' at LBA ${startLba + sec}")
+                        }
                         totalWritten += bytesRead
                         onProgress?.invoke(totalWritten, totalBytes)
                     }
@@ -185,7 +196,9 @@ class Fat32FileWriter(
         }
 
         fatTable.flush()
-        device.flush()
+        if (!device.flush()) {
+            throw IOException("Failed to flush device after updating file '$name'")
+        }
         return updatedEntry
     }
 
@@ -233,13 +246,17 @@ class Fat32FileWriter(
             for (sec in startSec until sectorsPerCluster) {
                 if (bytesWrittenToLast >= writeToLast) break
                 val lba = lastClusterStartLba + sec
-                device.read(lba, 1, sectorBuffer)
+                if (!device.read(lba, 1, sectorBuffer)) {
+                    throw IOException("Failed to read sector at LBA $lba while appending to '$name'")
+                }
 
                 val secOffset = if (sec == startSec) startSecOffset else 0
                 val canWriteSec = minOf(sectorSize - secOffset, writeToLast - bytesWrittenToLast)
 
                 System.arraycopy(appendData, appendOffset, sectorBuffer, secOffset, canWriteSec)
-                device.write(lba, 1, sectorBuffer)
+                if (!device.write(lba, 1, sectorBuffer)) {
+                    throw IOException("Failed to write appended sector at LBA $lba for '$name'")
+                }
 
                 bytesWrittenToLast += canWriteSec
                 appendOffset += canWriteSec
@@ -263,14 +280,18 @@ class Fat32FileWriter(
                 for (sec in 0 until sectorsPerCluster) {
                     if (bytesWrittenExtra >= remainingBytes) {
                         sectorBuffer.fill(0)
-                        device.write(startLba + sec, 1, sectorBuffer)
+                        if (!device.write(startLba + sec, 1, sectorBuffer)) {
+                            throw IOException("Failed to write padding sector while appending '$name' at LBA ${startLba + sec}")
+                        }
                     } else {
                         val toWrite = minOf(sectorSize, remainingBytes - bytesWrittenExtra)
                         System.arraycopy(appendData, appendOffset + bytesWrittenExtra, sectorBuffer, 0, toWrite)
                         if (toWrite < sectorSize) {
                             sectorBuffer.fill(0, toWrite, sectorSize)
                         }
-                        device.write(startLba + sec, 1, sectorBuffer)
+                        if (!device.write(startLba + sec, 1, sectorBuffer)) {
+                            throw IOException("Failed to write appended data sector for '$name' at LBA ${startLba + sec}")
+                        }
                         bytesWrittenExtra += toWrite
                     }
                 }
@@ -282,7 +303,9 @@ class Fat32FileWriter(
         directory.updateEntry(existing.second, updatedEntry)
 
         fatTable.flush()
-        device.flush()
+        if (!device.flush()) {
+            throw IOException("Failed to flush device after updating file '$name'")
+        }
         return updatedEntry
     }
 
@@ -312,7 +335,9 @@ class Fat32FileWriter(
             for (sec in 0 until sectorsPerCluster) {
                 if (totalRead >= totalBytes) break
                 val lba = startLba + sec
-                device.read(lba, 1, sectorBuffer)
+                if (!device.read(lba, 1, sectorBuffer)) {
+                    throw IOException("Failed to read data sector for '$name' at LBA $lba")
+                }
 
                 val toCopy = minOf(sectorSize.toLong(), totalBytes - totalRead).toInt()
                 System.arraycopy(sectorBuffer, 0, result, totalRead.toInt(), toCopy)

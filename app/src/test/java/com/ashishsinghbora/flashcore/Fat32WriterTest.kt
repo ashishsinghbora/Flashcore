@@ -1,5 +1,6 @@
 package com.ashishsinghbora.flashcore
 
+import com.ashishsinghbora.flashcore.block.FaultInjectingBlockDevice
 import com.ashishsinghbora.flashcore.block.MemoryBlockDevice
 import com.ashishsinghbora.flashcore.fat32.Fat32BootSector
 import com.ashishsinghbora.flashcore.fat32.Fat32DirectoryEntry
@@ -9,6 +10,7 @@ import com.ashishsinghbora.flashcore.fat32.Fat32Writer
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -301,6 +303,42 @@ class Fat32WriterTest {
 
             val readCfg = mountedWriter.readFile("/config.sys")
             assertEquals("FILES=40", String(readCfg))
+        }
+    }
+
+    @Test
+    fun testFormatVolumeReturnsFalseWhenMetadataWriteFails() {
+        runBlocking {
+            val faultDevice = FaultInjectingBlockDevice(createDevice())
+            // Simulate short/rejected write on Sector 0 (VBR)
+            faultDevice.shortWriteAt(0L, maxBlocks = 0, throws = false)
+
+            val writer = Fat32Writer.createNew(faultDevice, totalSectors, "FAIL_VBR")
+            assertFalse("formatVolume must return false when VBR write fails", writer.formatVolume("FAIL_VBR"))
+        }
+    }
+
+    @Test
+    fun testFormatVolumeReturnsFalseWhenFlushFails() {
+        runBlocking {
+            val faultDevice = FaultInjectingBlockDevice(createDevice())
+            faultDevice.failOnFlush = true
+            faultDevice.flushThrows = false
+
+            val writer = Fat32Writer.createNew(faultDevice, totalSectors, "FAIL_FLUSH")
+            assertFalse("formatVolume must return false when flush fails", writer.formatVolume("FAIL_FLUSH"))
+        }
+    }
+
+    @Test
+    fun testFormatVolumeReturnsFalseWhenFatTableWriteFails() {
+        runBlocking {
+            val faultDevice = FaultInjectingBlockDevice(createDevice())
+            val writer = Fat32Writer.createNew(faultDevice, totalSectors, "FAIL_FAT")
+            // Reject FAT1 first sector write
+            faultDevice.shortWriteAt(writer.bootSector.fat1StartLba, maxBlocks = 0, throws = false)
+
+            assertFalse("formatVolume must return false when FAT1 write fails", writer.formatVolume("FAIL_FAT"))
         }
     }
 }
