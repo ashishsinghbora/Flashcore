@@ -199,13 +199,21 @@ class WindowsUefiStrategy : FlashEngineStrategy {
             )
 
             // Write Primary GPT Header (LBA 1) and Table (LBA 2..33)
-            device.write(1L, 1, gptLayout.primaryHeaderSector)
-            device.write(2L, 32, gptLayout.primaryPartitionTableBytes)
+            if (!device.write(1L, 1, gptLayout.primaryHeaderSector)) {
+                throw IllegalStateException("SCSI write failed while writing Primary GPT Header to LBA 1")
+            }
+            if (!device.write(2L, 32, gptLayout.primaryPartitionTableBytes)) {
+                throw IllegalStateException("SCSI write failed while writing Primary GPT Partition Table to LBA 2..33")
+            }
 
             // Write Backup GPT at end of drive
             val backupTableLba = totalDiskSectors - 1L - 32L
-            device.write(backupTableLba, 32, gptLayout.backupPartitionTableBytes)
-            device.write(totalDiskSectors - 1L, 1, gptLayout.backupHeaderSector)
+            if (!device.write(backupTableLba, 32, gptLayout.backupPartitionTableBytes)) {
+                throw IllegalStateException("SCSI write failed while writing Backup GPT Partition Table to LBA $backupTableLba")
+            }
+            if (!device.write(totalDiskSectors - 1L, 1, gptLayout.backupHeaderSector)) {
+                throw IllegalStateException("SCSI write failed while writing Backup GPT Header to LBA ${totalDiskSectors - 1L}")
+            }
 
             // -----------------------------------------------------------------
             // STEP 4: FILESYSTEM CREATION (FAT32 Volume Formatting)
@@ -217,7 +225,9 @@ class WindowsUefiStrategy : FlashEngineStrategy {
                 totalSectors = fat32Sectors,
                 volumeLabel = "WININSTALL"
             )
-            fat32Writer.formatVolume("WININSTALL")
+            if (!fat32Writer.formatVolume("WININSTALL")) {
+                throw IllegalStateException("Failed to format FAT32 volume 'WININSTALL' on LBA $fat32StartLba")
+            }
             callback.onLogMessage("FAT32 Volume formatted successfully with 4 KB clusters.")
 
             if (isCancelled()) return@withContext failureResult("Operation cancelled by user", startTime)

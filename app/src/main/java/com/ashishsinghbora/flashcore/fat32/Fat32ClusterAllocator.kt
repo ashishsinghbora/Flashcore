@@ -1,6 +1,7 @@
 package com.ashishsinghbora.flashcore.fat32
 
 import com.ashishsinghbora.flashcore.block.BlockDevice
+import java.io.IOException
 
 /**
  * High-performance FAT32 Cluster Allocator.
@@ -113,7 +114,10 @@ class Fat32ClusterAllocator(
         val startLba = clusterToLba(cluster)
         val sectors = bootSector.sectorsPerCluster
         for (sec in 0 until sectors) {
-            device.write(startLba + sec, 1, zeroBuffer)
+            val lba = startLba + sec
+            if (!device.write(lba, 1, zeroBuffer)) {
+                throw IOException("Failed to zero cluster $cluster sector at LBA $lba")
+            }
         }
     }
 }

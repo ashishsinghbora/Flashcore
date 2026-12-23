@@ -1,6 +1,7 @@
 package com.ashishsinghbora.flashcore.fat32
 
 import com.ashishsinghbora.flashcore.block.BlockDevice
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -71,7 +72,9 @@ class Fat32Directory(
             val startLba = bootSector.clusterToLba(cluster)
             for (sec in 0 until sectorsPerCluster) {
                 val currentLba = startLba + sec
-                device.read(currentLba, 1, sectorBytes)
+                if (!device.read(currentLba, 1, sectorBytes)) {
+                    throw IOException("Failed to read directory sector at LBA $currentLba")
+                }
 
                 for (offset in 0 until sectorSize step 32) {
                     val firstByte = sectorBytes[offset].toInt() and 0xFF
@@ -230,7 +233,9 @@ class Fat32Directory(
      */
     suspend fun updateEntry(location: DirectoryEntryLocation, entry: Fat32DirectoryEntry) {
         val sectorBytes = ByteArray(sectorSize)
-        device.read(location.lba, 1, sectorBytes)
+        if (!device.read(location.lba, 1, sectorBytes)) {
+            throw IOException("Failed to read directory sector at LBA ${location.lba} for entry update")
+        }
 
         val off = location.offsetInSector
         val buf = ByteBuffer.wrap(sectorBytes).order(ByteOrder.LITTLE_ENDIAN)
@@ -239,7 +244,9 @@ class Fat32Directory(
         buf.putShort(off + 26, (entry.firstCluster and 0xFFFFL).toShort())
         buf.putInt(off + 28, (entry.fileSizeBytes and 0xFFFFFFFFL).toInt())
 
-        device.write(location.lba, 1, sectorBytes)
+        if (!device.write(location.lba, 1, sectorBytes)) {
+            throw IOException("Failed to write updated directory entry at LBA ${location.lba}")
+        }
     }
 
     /**
@@ -260,12 +267,17 @@ class Fat32Directory(
         System.arraycopy(dotDotEntry, 0, sectorBytes, 32, 32)
 
         // Write first sector with . and .. entries
-        device.write(clusterLba, 1, sectorBytes)
+        if (!device.write(clusterLba, 1, sectorBytes)) {
+            throw IOException("Failed to write subdirectory '.'/'..' entries at LBA $clusterLba")
+        }
 
         // Zero out remaining sectors of this cluster
         val zeroBuffer = ByteArray(sectorSize)
         for (sec in 1 until sectorsPerCluster) {
-            device.write(clusterLba + sec, 1, zeroBuffer)
+            val lba = clusterLba + sec
+            if (!device.write(lba, 1, zeroBuffer)) {
+                throw IOException("Failed to zero subdirectory sector at LBA $lba")
+            }
         }
     }
 
@@ -283,9 +295,13 @@ class Fat32Directory(
     }
 
     private suspend fun writeSlotAt(lba: Long, offset: Int, slotBytes: ByteArray, scratch: ByteArray) {
-        device.read(lba, 1, scratch)
+        if (!device.read(lba, 1, scratch)) {
+            throw IOException("Failed to read directory sector at LBA $lba before slot write")
+        }
         System.arraycopy(slotBytes, 0, scratch, offset, 32)
-        device.write(lba, 1, scratch)
+        if (!device.write(lba, 1, scratch)) {
+            throw IOException("Failed to write directory slot at LBA $lba")
+        }
     }
 
     /**
@@ -300,7 +316,9 @@ class Fat32Directory(
             val startLba = bootSector.clusterToLba(cluster)
             for (sec in 0 until sectorsPerCluster) {
                 val currentLba = startLba + sec
-                device.read(currentLba, 1, sectorBytes)
+                if (!device.read(currentLba, 1, sectorBytes)) {
+                    throw IOException("Failed to read directory sector at LBA $currentLba while searching free slots")
+                }
 
                 var freeCount = 0
                 var startOffset = -1

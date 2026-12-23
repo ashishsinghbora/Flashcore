@@ -183,7 +183,9 @@ class VentoyInstaller(
                 totalSectors = layout.part1SectorCount,
                 volumeLabel = "Ventoy"
             )
-            dataWriter.formatVolume("Ventoy")
+            if (!dataWriter.formatVolume("Ventoy")) {
+                return@withContext failure("Failed formatting FAT32 Data Volume 'Ventoy'", layout, startTime, totalBytesWritten)
+            }
 
             callback.onPartitionProgress("Initializing Ventoy directory structure...", 0.60f)
             dataWriter.mkdir("/ventoy")

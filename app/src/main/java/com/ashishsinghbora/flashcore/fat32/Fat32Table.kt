@@ -1,6 +1,7 @@
 package com.ashishsinghbora.flashcore.fat32
 
 import com.ashishsinghbora.flashcore.block.BlockDevice
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -50,9 +51,13 @@ class Fat32Table(
         buf.putInt(0x0FFFFFFF.toInt()) // Cluster 2 (Root Directory): EOC
 
         // Write to FAT1
-        device.write(bootSector.fat1StartLba, 1, firstSector)
+        if (!device.write(bootSector.fat1StartLba, 1, firstSector)) {
+            throw IOException("Failed to initialize FAT1 at LBA ${bootSector.fat1StartLba}")
+        }
         // Write to FAT2
-        device.write(bootSector.fat2StartLba, 1, firstSector)
+        if (!device.write(bootSector.fat2StartLba, 1, firstSector)) {
+            throw IOException("Failed to initialize FAT2 at LBA ${bootSector.fat2StartLba}")
+        }
 
         // Cache first FAT sector
         System.arraycopy(firstSector, 0, sectorBuffer, 0, sectorSize)
@@ -149,8 +154,7 @@ class Fat32Table(
         val lba = bootSector.fat1StartLba + fatSectorOffset
         val success = device.read(lba, 1, sectorBuffer)
         if (!success) {
-            // If read failed, fill with zeros to avoid uninitialized memory
-            sectorBuffer.fill(0)
+            throw IOException("Failed to read FAT sector at LBA $lba")
         }
 
         cachedFatSectorOffset = fatSectorOffset
@@ -167,9 +171,15 @@ class Fat32Table(
         val fat2Lba = bootSector.fat2StartLba + cachedFatSectorOffset
 
         // Mirror write to FAT1 and FAT2
-        device.write(fat1Lba, 1, sectorBuffer)
-        device.write(fat2Lba, 1, sectorBuffer)
-        device.flush()
+        if (!device.write(fat1Lba, 1, sectorBuffer)) {
+            throw IOException("Failed to write FAT1 sector at LBA $fat1Lba")
+        }
+        if (!device.write(fat2Lba, 1, sectorBuffer)) {
+            throw IOException("Failed to write FAT2 sector at LBA $fat2Lba")
+        }
+        if (!device.flush()) {
+            throw IOException("Failed to flush FAT sectors at FAT1 LBA $fat1Lba / FAT2 LBA $fat2Lba")
+        }
 
         isDirty = false
     }
